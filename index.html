@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head><script src="https://myhub.ia.br/canvas-vendor/tailwind.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checklist e Ordens de Serviço</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  body{font-family:Arial,sans-serif;background:#f1f5f9;margin:0;color:#1e293b}
+  header{background:#1e293b;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+  nav button{background:#475569;color:#fff;border:0;padding:8px 12px;border-radius:6px;margin-left:4px;cursor:pointer}
+  nav button.ativo{background:#0284c7}
+  main{padding:16px;max-width:1100px;margin:auto}
+  .card{background:#fff;border-radius:8px;padding:16px;margin-bottom:16px;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top}
+  th{background:#f8fafc;color:#475569}
+  input,select{border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;font-size:14px}
+  .btn{background:#0284c7;color:#fff;border:0;padding:8px 14px;border-radius:6px;cursor:pointer;font-weight:600}
+  .btn-sec{background:#64748b}
+  .btn-perigo{background:#dc2626}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+  .atraso{background:#fef2f2}
+  .msg{font-size:14px;color:#475569}
+  .erro{color:#dc2626}
+  .hidden{display:none!important}
+  .cards .card{text-align:center}
+  .num{font-size:28px;font-weight:bold}
+</style>
+</head>
+<body>
+
+<!-- TELA DE LOGIN -->
+<div id="login" class="hidden" style="max-width:340px;margin:80px auto">
+  <div class="card">
+    <h2>Entrar</h2>
+    <p><input id="email" type="email" placeholder="E-mail" style="width:100%;box-sizing:border-box"></p>
+    <p><input id="senha" type="password" placeholder="Senha" style="width:100%;box-sizing:border-box"></p>
+    <p><button class="btn" style="width:100%" onclick="entrar()">Entrar</button></p>
+    <p id="login-msg" class="msg erro"></p>
+  </div>
+</div>
+
+<!-- SISTEMA -->
+<div id="app" class="hidden">
+  <header>
+    <strong>Checklist e Ordens de Serviço</strong>
+    <nav>
+      <button data-t="checklist" onclick="go('checklist')">Checklist</button>
+      <button data-t="os" onclick="go('os')">Ordens de Serviço</button>
+      <button data-t="painel" onclick="go('painel')">Painel</button>
+      <button data-t="itens" onclick="go('itens')">Itens do checklist</button>
+      <button data-t="cad" onclick="go('cad')">Equipamentos</button>
+      <button class="btn-sec" onclick="sair()">Sair</button>
+    </nav>
+  </header>
+  <main id="conteudo"></main>
+</div>
+
+<script>
+// ===== CONFIGURAÇÃO =====
+const SUPABASE_URL = 'https://pskboilagbsvfiemwlvc.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_U0Vrqrr_9WnMqWMzbhSuwQ_AfDGJRoR';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const STATUS = ['Aberta','Em andamento','Concluída','Cancelada'];
+const PRIOR = ['Alta','Média','Baixa'];
+
+let equip = [], itens = [], checks = [], os = [], tab = 'checklist';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hoje = () => new Date().toLocaleDateString('sv-SE');
+const addDias = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('sv-SE'); };
+const fmt = d => d ? d.split('-').reverse().join('/') : '—';
+const eqNome = id => (equip.find(e => e.id == id) || {}).nome || '—';
+const optEquip = sel => equip.map(e => `<option value="${e.id}" ${e.id == sel ? 'selected' : ''}>${esc(e.nome)}</option>`).join('');
+function falha(err){ alert('Erro: ' + err.message); }
+
+// ===== LOGIN =====
+async function entrar(){
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('senha').value });
+  if (error){ $('login-msg').textContent = 'Erro: ' + error.message; return; }
+  iniciar();
+}
+async function sair(){ await sb.auth.signOut(); location.reload(); }
+
+async function iniciar(){
+  const { data: { session } } = await sb.auth.getSession();
+  $('login').classList.toggle('hidden', !!session);
+  $('app').classList.toggle('hidden', !session);
+  if (session) go('checklist');
+}
+
+// ===== DADOS =====
+async function carregar(){
+  const [e, i, c, r, o] = await Promise.all([
+    sb.from('equipamentos').select('*').order('id'),
+    sb.from('itens_checklist').select('*').eq('ativo', true).order('ordem'),
+    sb.from('checklists').select('*').order('id'),
+    sb.from('checklist_respostas').select('*').order('id'),
+    sb.from('ordens_servico').select('*').order('numero', { ascending: false })
+  ]);
+  const erro = [e, i, c, r, o].find(x => x.error);
+  if (erro){ falha(erro.error); return; }
+  equip = e.data;
+  itens = i.data;
+  checks = c.data.map(x => ({ ...x, respostas: r.data.filter(y => y.checklist_id === x.id) }));
+  os = o.data;
+}
+
+async function go(t){
+  tab = t;
+  document.querySelectorAll('nav button[data-t]').forEach(b => b.classList.toggle('ativo', b.dataset.t === t));
+  await carregar();
+  render();
+}
+
+function render(){
+  const m = $('conteudo');
+  if (tab === 'checklist') m.innerHTML = htmlChecklist();
+  if (tab === 'os') m.innerHTML = htmlOS();
+  if (tab === 'painel') m.innerHTML = htmlPainel();
+  if (tab === 'itens') m.innerHTML = htmlItens();
+  if (tab === 'cad') m.innerHTML = htmlCad();
+}
+
+// ===== CHECKLIST =====
+function htmlChecklist(){
+  if (!equip.length) return `<div class="card">Cadastre primeiro um equipamento na aba <b>Equipamentos</b>.</div>`;
+  if (!itens.length) return `<div class="card">Nenhum item cadastrado. Cadastre os itens na aba <b>Itens do checklist</b>.</div>`;
+
+  const linhas = itens.map((it, i) => `
+    <tr>
+      <td>${esc(it.texto)}</td>
+      <td>${['OK','NC','NA'].map(v => `<label style="margin-right:10px"><input type="radio" name="st-${i}" value="${v}" ${v==='OK'?'checked':''}> ${v==='NA'?'N/A':v}</label>`).join('')}</td>
+      <td><input id="ob-${i}" style="width:100%;box-sizing:border-box" placeholder="Descreva a não conformidade"></td>
+    </tr>`).join('');
+
+  const hist = checks.slice().reverse().map(c => {
+    const nc = c.respostas.filter(r => r.situacao === 'NC').length;
+    const qtd = os.filter(o => o.checklist_id === c.id).length;
+    return `<tr><td>${fmt(c.data)}</td><td>${esc(eqNome(c.equipamento_id))}</td><td>${esc(c.responsavel)}</td><td>${nc}</td><td>${qtd}</td></tr>`;
+  }).join('') || `<tr><td colspan="5">Nenhum checklist registrado.</td></tr>`;
+
+  return `
+  <div class="card">
+    <h3>Novo checklist</h3>
+    <div class="grid">
+      <label>Equipamento<br><select id="c-eq" style="width:100%">${optEquip()}</select></label>
+      <label>Data<br><input id="c-data" type="date" value="${hoje()}" style="width:100%"></label>
+      <label>Responsável<br><input id="c-resp" placeholder="Quem inspecionou" style="width:100%"></label>
+    </div>
+    <p class="msg">OK = conforme · NC = não conforme (gera OS automaticamente) · N/A = não se aplica</p>
+    <table><tr><th>Item</th><th>Situação</th><th>Observação</th></tr>${linhas}</table>
+    <p><button class="btn" onclick="salvarChecklist()">Salvar checklist</button></p>
+  </div>
+  <div class="card">
+    <h3>Histórico</h3>
+    <table><tr><th>Data</th><th>Equipamento</th><th>Responsável</th><th>NC</th><th>OS geradas</th></tr>${hist}</table>
+  </div>`;
+}
+
+async function salvarChecklist(){
+  const eq = +$('c-eq').value, data = $('c-data').value, resp = $('c-resp').value.trim();
+  if (!data || !resp){ alert('Informe data e responsável.'); return; }
+
+  const respostas = itens.map((it, i) => ({
+    item: it.texto,
+    situacao: document.querySelector(`input[name="st-${i}"]:checked`).value,
+    observacao: $('ob-' + i).value.trim()
+  }));
+
+  const { data: ck, error } = await sb.from('checklists')
+    .insert({ equipamento_id: eq, data, responsavel: resp }).select().single();
+  if (error) return falha(error);
+
+  const r1 = await sb.from('checklist_respostas').insert(respostas.map(r => ({ ...r, checklist_id: ck.id })));
+  if (r1.error) return falha(r1.error);
+
+  const ncs = respostas.filter(r => r.situacao === 'NC');
+  if (ncs.length){
+    const r2 = await sb.from('ordens_servico').insert(ncs.map(r => ({
+      equipamento_id: eq, checklist_id: ck.id, item: r.item,
+      descricao: r.observacao || 'Não conformidade identificada no checklist',
+      prioridade: 'Alta', responsavel: '', prazo: addDias(data, 3),
+      status: 'Aberta', abertura: data
+    })));
+    if (r2.error) return falha(r2.error);
+  }
+
+  alert(ncs.length ? `Checklist salvo. ${ncs.length} OS aberta(s) automaticamente.` : 'Checklist salvo. Nenhuma não conformidade.');
+  go('checklist');
+}
+
+// ===== ITENS DO CHECKLIST =====
+function htmlItens(){
+  const linhas = itens.map(it => `
+    <tr>
+      <td><input type="number" id="io-${it.id}" value="${it.ordem}" style="width:70px"></td>
+      <td><input id="it-${it.id}" value="${esc(it.texto)}" style="width:100%;box-sizing:border-box"></td>
+      <td style="white-space:nowrap">
+        <button class="btn" onclick="salvarItem(${it.id})">Salvar</button>
+        <button class="btn btn-perigo" onclick="removerItem(${it.id})">Remover</button>
+      </td>
+    </tr>`).join('') || `<tr><td colspan="3">Nenhum item cadastrado.</td></tr>`;
+
+  return `
+  <div class="card">
+    <h3>Itens do checklist</h3>
+    <p class="msg">Alterações valem para os próximos checklists. Os checklists já salvos mantêm o texto original.</p>
+    <table><tr><th>Ordem</th><th>Item</th><th></th></tr>${linhas}</table>
+  </div>
+  <div class="card">
+    <h3>Novo item</h3>
+    <p>
+      <input id="ni-texto" placeholder="Descrição do item" style="width:60%">
+      <button class="btn" onclick="addItem()">Adicionar</button>
+    </p>
+  </div>`;
+}
+
+async function salvarItem(id){
+  const texto = $('it-' + id).value.trim();
+  const ordem = +$('io-' + id).value;
+  if (!texto){ alert('O item não pode ficar vazio.'); return; }
+  const { error } = await sb.from('itens_checklist').update({ texto, ordem }).eq('id', id);
+  if (error) return falha(error);
+  go('itens');
+}
+
+async function removerItem(id){
+  if (!confirm('Remover este item dos próximos checklists?')) return;
+  const { error } = await sb.from('itens_checklist').update({ ativo: false }).eq('id', id);
+  if (error) return falha(error);
+  go('itens');
+}
+
+async function addItem(){
+  const texto = $('ni-texto').value.trim();
+  if (!texto){ alert('Informe a descrição do item.'); return; }
+  const ordem = itens.length ? Math.max(...itens.map(i => i.ordem || 0)) + 1 : 1;
+  const { error } = await sb.from('itens_checklist').insert({ texto, ordem, ativo: true });
+  if (error) return falha(error);
+  go('itens');
+}
+
+// ===== ORDENS DE SERVIÇO =====
+function htmlOS(){
+  const t = hoje();
+  const lista = os.map(o => {
+    const aberta = o.status === 'Aberta' || o.status === 'Em andamento';
+    const atrasada = aberta && o.prazo && o.prazo < t;
+    return `<tr class="${atrasada ? 'atraso' : ''}">
+      <td>#${o.numero}</td>
+      <td>${esc(eqNome(o.equipamento_id))}</td>
+      <td><b>${esc(o.item)}</b><br><small>${esc(o.descricao)}</small><br>
+          <small>Aberta em ${fmt(o.abertura)}${o.conclusao ? ' · concluída em ' + fmt(o.conclusao) : ''}</small></td>
+      <td><select onchange="atualizarOS(${o.numero},'prioridade',this.value)">${PRIOR.map(p => `<option ${p===o.prioridade?'selected':''}>${p}</option>`).join('')}</select></td>
+      <td><input value="${esc(o.responsavel)}" placeholder="Atribuir" onchange="atualizarOS(${o.numero},'responsavel',this.value)"></td>
+      <td><input type="date" value="${o.prazo || ''}" onchange="atualizarOS(${o.numero},'prazo',this.value)">${atrasada ? '<br><small class="erro">Em atraso</small>' : ''}</td>
+      <td><select onchange="atualizarOS(${o.numero},'status',this.value)">${STATUS.map(s => `<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="7">Nenhuma OS registrada.</td></tr>`;
+
+  return `
+  <div class="card">
+    <h3>Nova OS manual</h3>
+    <div class="grid">
+      <label>Equipamento<br><select id="n-eq" style="width:100%">${optEquip()}</select></label>
+      <label>Item / problema<br><input id="n-item" style="width:100%"></label>
+      <label>Descrição<br><input id="n-desc" style="width:100%"></label>
+      <label>Prioridade<br><select id="n-prior" style="width:100%">${PRIOR.map(p => `<option>${p}</option>`).join('')}</select></label>
+      <label>Prazo<br><input id="n-prazo" type="date" value="${addDias(t, 3)}" style="width:100%"></label>
+    </div>
+    <p><button class="btn" onclick="addOS()">Abrir OS</button></p>
+  </div>
+  <div class="card">
+    <h3>Ordens de serviço</h3>
+    <table>
+      <tr><th>Nº</th><th>Equipamento</th><th>Item / descrição</th><th>Prioridade</th><th>Responsável</th><th>Prazo</th><th>Status</th></tr>
+      ${lista}
+    </table>
+    <p class="msg">Linhas em vermelho estão em atraso. Ao marcar "Concluída", a data de conclusão é registrada.</p>
+  </div>`;
+}
+
+async function atualizarOS(num, campo, valor){
+  const patch = { [campo]: valor };
+  if (campo === 'status') patch.conclusao = valor === 'Concluída' ? hoje() : null;
+  const { error } = await sb.from('ordens_servico').update(patch).eq('numero', num);
+  if (error) return falha(error);
+  go('os');
+}
+
+async function addOS(){
+  const item = $('n-item').value.trim();
+  if (!item){ alert('Informe o item / problema.'); return; }
+  const { error } = await sb.from('ordens_servico').insert({
+    equipamento_id: +$('n-eq').value, item,
+    descricao: $('n-desc').value.trim() || item,
+    prioridade: $('n-prior').value, responsavel: '',
+    prazo: $('n-prazo').value, status: 'Aberta', abertura: hoje()
+  });
+  if (error) return falha(error);
+  go('os');
+}
+
+// ===== PAINEL =====
+function htmlPainel(){
+  const t = hoje();
+  const abertas = os.filter(o => o.status === 'Aberta' || o.status === 'Em andamento');
+  const atraso = abertas.filter(o => o.prazo && o.prazo < t).length;
+  const concl = os.filter(o => o.status === 'Concluída').length;
+  const nc = checks.reduce((a, c) => a + c.respostas.filter(r => r.situacao === 'NC').length, 0);
+  const cards = [
+    ['Checklists', checks.length], ['Não conformidades', nc],
+    ['OS abertas', abertas.length], ['OS em atraso', atraso], ['OS concluídas', concl]
+  ];
+  const linhas = equip.map(e => {
+    const cs = checks.filter(c => c.equipamento_id == e.id);
+    const ncs = cs.reduce((a, c) => a + c.respostas.filter(r => r.situacao === 'NC').length, 0);
+    const ab = abertas.filter(o => o.equipamento_id == e.id).length;
+    return `<tr><td>${esc(e.nome)}</td><td>${esc(e.setor)}</td><td>${cs.length}</td><td>${ncs}</td><td>${ab}</td></tr>`;
+  }).join('') || `<tr><td colspan="5">Nenhum equipamento cadastrado.</td></tr>`;
+
+  return `
+  <div class="grid cards">
+    ${cards.map(([l, v]) => `<div class="card"><div class="msg">${l}</div><div class="num">${v}</div></div>`).join('')}
+  </div>
+  <div class="card">
+    <h3>Resumo por equipamento</h3>
+    <table><tr><th>Equipamento</th><th>Setor</th><th>Checklists</th><th>Não conformidades</th><th>OS abertas</th></tr>${linhas}</table>
+  </div>`;
+}
+
+// ===== EQUIPAMENTOS =====
+function htmlCad(){
+  const lista = equip.map(e => `<li>${esc(e.nome)} <small>· ${esc(e.setor)}</small></li>`).join('')
+    || '<li>Nenhum equipamento cadastrado.</li>';
+  return `
+  <div class="card">
+    <h3>Equipamentos</h3>
+    <p>
+      <input id="ce-nome" placeholder="Nome / código">
+      <input id="ce-setor" placeholder="Setor">
+      <button class="btn" onclick="addEquip()">Adicionar</button>
+    </p>
+    <ul>${lista}</ul>
+  </div>`;
+}
+
+async function addEquip(){
+  const nome = $('ce-nome').value.trim();
+  if (!nome){ alert('Informe o nome do equipamento.'); return; }
+  const { error } = await sb.from('equipamentos').insert({ nome, setor: $('ce-setor').value.trim() || null });
+  if (error) return falha(error);
+  go('cad');
+}
+
+// ===== INÍCIO =====
+iniciar();
+</script>
+</body>
+</html>
