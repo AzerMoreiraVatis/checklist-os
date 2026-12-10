@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Checklist e Ordens de Serviço</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
   body{font-family:Arial,sans-serif;background:#f1f5f9;margin:0;color:#1e293b}
   header{background:#1e293b;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
@@ -44,6 +45,7 @@
 <!-- SISTEMA -->
 <div id="app" class="hidden">
   <header>
+    <img src="https://d31zra5bs5df64.cloudfront.net/prod/3EtlNxAOBlpihrW6x4QAKQbjRTI/chat/3MsOSD9ayTt86LpZdMdRXl1o92b/3NHc3YgVAePr6qnSPJHFQ3nsl01.png?Expires=1796910834&Key-Pair-Id=K2FT0I8VPJSP5H&Signature=q5nutLvA1GFhRMGXiT8LMUi5q4JHTLRZbCywnddgKDSUPk-TpUYnMd~a~qr2EwM9kJxwOaib8pRChDwfF4HLnIejT1peL5BoYsjCwThS7nAmdWsm3uJe1yF5vrbCACca5PJ4WUooVYXEsPuxxsZ-FkPOplNDFUtFyHFPR-XFMXcdvnW8h85RG6~FPRlA6N9prBvgro-~tmLQgKqnvGcFNY6MsVymOfFtLpOGSPMTuBVgbpi9xBuBYTHxXLBTH1uQ1gki15FTxvmtOho6lAXecyDAaqCDdXwGYHv36iv-wnJa1FkmBMDXr1YLbev-N-zZM-UHXzVvpSz4i9MRWgc38w__" alt="AZ44 Technology" style="height:44px;background:#fff;padding:4px 8px;border-radius:6px">
     <strong>Checklist e Ordens de Serviço</strong>
     <nav>
       <button data-t="checklist" onclick="go('checklist')">Checklist</button>
@@ -53,6 +55,7 @@
       <button data-t="cad" onclick="go('cad')">Equipamentos</button>
       <button class="btn-sec" onclick="sair()">Sair</button>
     </nav>
+    <img src="https://d31zra5bs5df64.cloudfront.net/prod/3EtlNxAOBlpihrW6x4QAKQbjRTI/chat/3MsOSD9ayTt86LpZdMdRXl1o92b/3NHc2eFUdUTi2NXDcVOSwALOIGL.png?Expires=1796910827&Key-Pair-Id=K2FT0I8VPJSP5H&Signature=JcEOl5qwpEQPBwxt3qs~7sVycf94pYrNlrCnFUEai7hIxcfruqjv1F7u5astzauzpfvFb36DOvYVY4unB9GAec5iQ5bYjFZpw4RnduuP2404T1d9U6AVysH4zyyshQp3dOkMGZK9Ui90s8hdl39PH4jgv9MG4MYYKUNoojuk5B-9JDistot3qA2Bd3xu5iN-1RgIEjqU4CtZzo89z8iDFRvCs3o~dLxxCsdbNM3O3Z8rW1UJqDeFxBjDELaOrHu69rCNKbA4Rn3d89efliw5NVqAwpUqqOdc3y0CzZQa1sFxk6Zfbp54rsBs0PUy75M5QmAYbvwUpAXEtof79jyCUw__" alt="VATIS" style="height:40px;background:#fff;padding:4px 8px;border-radius:6px">
   </header>
   <main id="conteudo"></main>
 </div>
@@ -325,6 +328,7 @@ function htmlPainel(){
   }).join('') || `<tr><td colspan="5">Nenhum equipamento cadastrado.</td></tr>`;
 
   return `
+  <p style="text-align:right"><button class="btn" onclick="exportarXLSX()">Exportar relatório (XLSX)</button></p>
   <div class="grid cards">
     ${cards.map(([l, v]) => `<div class="card"><div class="msg">${l}</div><div class="num">${v}</div></div>`).join('')}
   </div>
@@ -356,6 +360,43 @@ async function addEquip(){
   const { error } = await sb.from('equipamentos').insert({ nome, setor: $('ce-setor').value.trim() || null });
   if (error) return falha(error);
   go('cad');
+}
+
+// ===== EXPORTAÇÃO XLSX =====
+function exportarXLSX(){
+  if (typeof XLSX === 'undefined'){ alert('A biblioteca de exportação não carregou. Verifique a conexão com a internet.'); return; }
+
+  const planilha = (linhas, larguras) => {
+    const ws = XLSX.utils.aoa_to_sheet(linhas);
+    ws['!cols'] = larguras.map(w => ({ wch: w }));
+    return ws;
+  };
+
+  const abaCk = [['Data','Equipamento','Responsável','Item','Situação','Observação']];
+  checks.forEach(c => c.respostas.forEach(r =>
+    abaCk.push([fmt(c.data), eqNome(c.equipamento_id), c.responsavel, r.item, r.situacao, r.observacao || ''])
+  ));
+
+  const abaOS = [['Nº OS','Equipamento','Item','Descrição','Prioridade','Responsável','Abertura','Prazo','Status','Conclusão']];
+  os.forEach(o => abaOS.push([
+    o.numero, eqNome(o.equipamento_id), o.item, o.descricao, o.prioridade,
+    o.responsavel || '', fmt(o.abertura), fmt(o.prazo), o.status, fmt(o.conclusao)
+  ]));
+
+  const abertas = os.filter(o => o.status === 'Aberta' || o.status === 'Em andamento');
+  const abaRes = [['Equipamento','Setor','Checklists','Não conformidades','OS abertas']];
+  equip.forEach(e => {
+    const cs = checks.filter(c => c.equipamento_id == e.id);
+    const ncs = cs.reduce((a, c) => a + c.respostas.filter(r => r.situacao === 'NC').length, 0);
+    const ab = abertas.filter(o => o.equipamento_id == e.id).length;
+    abaRes.push([e.nome, e.setor || '', cs.length, ncs, ab]);
+  });
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, planilha(abaRes, [30,20,12,18,14]), 'Resumo');
+  XLSX.utils.book_append_sheet(wb, planilha(abaCk, [12,30,22,40,12,40]), 'Checklists');
+  XLSX.utils.book_append_sheet(wb, planilha(abaOS, [10,30,36,50,12,20,12,12,16,12]), 'Ordens de Serviço');
+  XLSX.writeFile(wb, 'relatorio_checklist_os_' + hoje() + '.xlsx');
 }
 
 // ===== INÍCIO =====
