@@ -27,6 +27,7 @@
   .hidden{display:none!important}
   .cards .card{text-align:center}
   .num{font-size:28px;font-weight:bold}
+  #conteudo > p:first-child{margin:28px 0 20px;}
 </style>
 </head>
 <body>
@@ -35,9 +36,9 @@
 <div id="login" class="hidden" style="max-width:340px;margin:80px auto">
   <div class="card">
     <h2>Entrar</h2>
-    <p><input id="email" type="email" placeholder="E-mail" style="width:100%;box-sizing:border-box"></p>
-    <p><input id="senha" type="password" placeholder="Senha" style="width:100%;box-sizing:border-box"></p>
-    <p><button class="btn" style="width:100%" onclick="entrar()">Entrar</button></p>
+    <p style="margin:0 0 16px"><input id="email" type="email" placeholder="E-mail" style="width:100%;box-sizing:border-box"></p>
+    <p style="margin:0 0 24px"><input id="senha" type="password" placeholder="Senha" style="width:100%;box-sizing:border-box"></p>
+    <p style="margin:0"><button class="btn" style="width:100%" onclick="entrar()">Entrar</button></p>
     <p id="login-msg" class="msg erro"></p>
   </div>
 </div>
@@ -45,7 +46,7 @@
 <!-- SISTEMA -->
 <div id="app" class="hidden">
   <header>
-    <img src="https://d31zra5bs5df64.cloudfront.net/prod/3EtlNxAOBlpihrW6x4QAKQbjRTI/chat/3MsOSD9ayTt86LpZdMdRXl1o92b/3NHc3YgVAePr6qnSPJHFQ3nsl01.png?Expires=1796910834&Key-Pair-Id=K2FT0I8VPJSP5H&Signature=q5nutLvA1GFhRMGXiT8LMUi5q4JHTLRZbCywnddgKDSUPk-TpUYnMd~a~qr2EwM9kJxwOaib8pRChDwfF4HLnIejT1peL5BoYsjCwThS7nAmdWsm3uJe1yF5vrbCACca5PJ4WUooVYXEsPuxxsZ-FkPOplNDFUtFyHFPR-XFMXcdvnW8h85RG6~FPRlA6N9prBvgro-~tmLQgKqnvGcFNY6MsVymOfFtLpOGSPMTuBVgbpi9xBuBYTHxXLBTH1uQ1gki15FTxvmtOho6lAXecyDAaqCDdXwGYHv36iv-wnJa1FkmBMDXr1YLbev-N-zZM-UHXzVvpSz4i9MRWgc38w__" alt="AZ44 Technology" style="height:44px;background:#fff;padding:4px 8px;border-radius:6px">
+    <img src="AZ44-menor.png" alt="AZ44 Technology" style="height:44px;background:#fff;padding:4px 8px;border-radius:6px">
     <strong>Checklist e Ordens de Serviço</strong>
     <nav>
       <button data-t="checklist" onclick="go('checklist')">Checklist</button>
@@ -55,7 +56,7 @@
       <button data-t="cad" onclick="go('cad')">Equipamentos</button>
       <button class="btn-sec" onclick="sair()">Sair</button>
     </nav>
-    <img src="https://d31zra5bs5df64.cloudfront.net/prod/3EtlNxAOBlpihrW6x4QAKQbjRTI/chat/3MsOSD9ayTt86LpZdMdRXl1o92b/3NHc2eFUdUTi2NXDcVOSwALOIGL.png?Expires=1796910827&Key-Pair-Id=K2FT0I8VPJSP5H&Signature=JcEOl5qwpEQPBwxt3qs~7sVycf94pYrNlrCnFUEai7hIxcfruqjv1F7u5astzauzpfvFb36DOvYVY4unB9GAec5iQ5bYjFZpw4RnduuP2404T1d9U6AVysH4zyyshQp3dOkMGZK9Ui90s8hdl39PH4jgv9MG4MYYKUNoojuk5B-9JDistot3qA2Bd3xu5iN-1RgIEjqU4CtZzo89z8iDFRvCs3o~dLxxCsdbNM3O3Z8rW1UJqDeFxBjDELaOrHu69rCNKbA4Rn3d89efliw5NVqAwpUqqOdc3y0CzZQa1sFxk6Zfbp54rsBs0PUy75M5QmAYbvwUpAXEtof79jyCUw__" alt="VATIS" style="height:40px;background:#fff;padding:4px 8px;border-radius:6px">
+    <img src="1583226126912.png" alt="VATIS" style="height:40px;background:#fff;padding:4px 8px;border-radius:6px">
   </header>
   <main id="conteudo"></main>
 </div>
