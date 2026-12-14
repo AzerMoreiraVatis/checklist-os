@@ -28,6 +28,31 @@
   .cards .card{text-align:center}
   .num{font-size:28px;font-weight:bold}
   .logo{height:44px;background:#fff;padding:4px 8px;border-radius:6px}
+  .menu-btn{display:none;background:#475569;color:#fff;border:0;padding:8px 12px;border-radius:6px;font-size:18px;cursor:pointer}
+  .card{overflow-x:auto}
+  main input,main select{max-width:100%;box-sizing:border-box}
+  @media (max-width:768px){
+    header{padding:10px 12px}
+    header strong{font-size:15px;flex:1;text-align:center}
+    .logo{height:32px;padding:3px 6px}
+    .menu-btn{display:block}
+    header nav{display:none;flex-direction:column;width:100%}
+    header.menu-aberto nav{display:flex}
+    nav button{margin:4px 0 0 0;width:100%;text-align:left;padding:10px 12px}
+    main{padding:10px}
+    .card{padding:12px}
+    .grid.cards{grid-template-columns:repeat(2,1fr)}
+    .num{font-size:22px}
+    .btn{padding:10px 14px;font-size:15px}
+    th,td{padding:6px;font-size:13px}
+    #login{margin:30px auto!important;padding:0 12px}
+    #conteudo > p:first-child{margin:16px 0}
+  }
+  @media (max-width:420px){
+    .grid.cards{grid-template-columns:1fr}
+    .logo{height:28px}
+    header strong{font-size:14px}
+  }
 </style>
 </head>
 <body>
@@ -48,6 +73,7 @@
   <header>
     <img src="AZ44-menor.png" alt="AZ44 Technology" class="logo">
     <strong>Checklist e Ordens de Serviço</strong>
+    <button class="menu-btn" onclick="document.querySelector('header').classList.toggle('menu-aberto')" aria-label="Abrir menu">☰</button>
     <nav>
       <button data-t="checklist" onclick="go('checklist')">Checklist</button>
       <button data-t="os" onclick="go('os')">Ordens de Serviço</button>
@@ -104,6 +130,36 @@ function localOS(o){
   return e ? e.nome : '—';
 }
 
+// ===== ANEXOS =====
+let anexos = [];
+const nomesAnexos = f => anexos.filter(f).map(a => a.nome).join(', ');
+
+function htmlLinksAnexos(lista){
+  return lista.map(a => `<a href="#" data-c="${esc(a.caminho)}" onclick="abrirAnexo(this.dataset.c);return false;">${esc(a.nome)}</a>`).join('<br>') || '<small class="msg">—</small>';
+}
+
+async function abrirAnexo(caminho){
+  const { data, error } = await sb.storage.from('anexos').createSignedUrl(caminho, 300);
+  if (error) return falha(error);
+  window.open(data.signedUrl, '_blank');
+}
+
+async function subirAnexos(arquivos, meta){
+  for (const f of Array.from(arquivos || [])){
+    const nomeLimpo = f.name.replace(/[^\w.\-]/g, '_');
+    const caminho = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${nomeLimpo}`;
+    const up = await sb.storage.from('anexos').upload(caminho, f, { contentType: f.type || 'application/octet-stream' });
+    if (up.error){ falha(up.error); continue; }
+    const { error } = await sb.from('anexos').insert({ ...meta, nome: f.name, caminho, tipo: f.type || null });
+    if (error) falha(error);
+  }
+}
+
+async function anexarOS(num, input){
+  await subirAnexos(input.files, { os_numero: num });
+  go('os');
+}
+
 // ===== LOGIN =====
 async function entrar(){
   const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('senha').value });
@@ -121,16 +177,17 @@ async function iniciar(){
 
 // ===== DADOS =====
 async function carregar(){
-  const [e, a, cl, i, c, r, o] = await Promise.all([
+  const [e, a, cl, i, c, r, o, an] = await Promise.all([
     sb.from('equipamentos').select('*').order('id'),
     sb.from('armazens').select('*').order('id'),
     sb.from('clientes').select('*').order('id'),
     sb.from('itens_checklist').select('*').eq('ativo', true).order('ordem'),
     sb.from('checklists').select('*').order('id'),
     sb.from('checklist_respostas').select('*').order('id'),
-    sb.from('ordens_servico').select('*').order('numero', { ascending: false })
+    sb.from('ordens_servico').select('*').order('numero', { ascending: false }),
+    sb.from('anexos').select('*').order('id')
   ]);
-  const erro = [e, a, cl, i, c, r, o].find(x => x.error);
+  const erro = [e, a, cl, i, c, r, o, an].find(x => x.error);
   if (erro){ falha(erro.error); return; }
   equip = e.data;
   armaz = a.data;
@@ -138,10 +195,12 @@ async function carregar(){
   itens = i.data;
   checks = c.data.map(x => ({ ...x, modelo: x.modelo || 'equipamentos', respostas: r.data.filter(y => y.checklist_id === x.id) }));
   os = o.data;
+  anexos = an.data;
 }
 
 async function go(t){
   tab = t;
+  document.querySelector('header').classList.remove('menu-aberto');
   document.querySelectorAll('nav button[data-t]').forEach(b => b.classList.toggle('ativo', b.dataset.t === t));
   await carregar();
   render();
@@ -174,14 +233,14 @@ function htmlChecklist(){
     <tr>
       <td>${esc(it.texto)}</td>
       <td>${['OK','NC','NA'].map(v => `<label style="margin-right:10px"><input type="radio" name="st-${i}" value="${v}" ${v==='OK'?'checked':''}> ${v==='NA'?'N/A':v}</label>`).join('')}</td>
-      <td><input id="ob-${i}" style="width:100%;box-sizing:border-box" placeholder="Descreva a não conformidade"></td>
+      <td><input id="ob-${i}" style="width:100%;box-sizing:border-box" placeholder="Descreva a não conformidade"><br><input type="file" id="af-${i}" multiple accept="image/*,application/pdf" style="font-size:12px;margin-top:4px"></td>
     </tr>`).join('') || `<tr><td colspan="3">Nenhum item neste modelo. Cadastre na aba <b>Itens do checklist</b>.</td></tr>`;
 
   const hist = checks.slice().reverse().map(c => {
     const nc = c.respostas.filter(r => r.situacao === 'NC').length;
     const qtd = os.filter(o => o.checklist_id === c.id).length;
-    return `<tr><td>${fmt(c.data)}</td><td>${esc(MODELOS[c.modelo] || '—')}</td><td>${esc(localCheck(c))}</td><td>${esc(c.responsavel)}</td><td>${nc}</td><td>${qtd}</td></tr>`;
-  }).join('') || `<tr><td colspan="6">Nenhum checklist registrado.</td></tr>`;
+    return `<tr><td>${fmt(c.data)}</td><td>${esc(MODELOS[c.modelo] || '—')}</td><td>${esc(localCheck(c))}</td><td>${esc(c.responsavel)}</td><td>${nc}</td><td>${qtd}</td><td>${htmlLinksAnexos(anexos.filter(a => a.checklist_id === c.id))}</td></tr>`;
+  }).join('') || `<tr><td colspan="7">Nenhum checklist registrado.</td></tr>`;
 
   return `
   <div class="card">
@@ -193,13 +252,14 @@ function htmlChecklist(){
       <label>Data<br><input id="c-data" type="date" value="${hoje()}" style="width:100%"></label>
       <label>Responsável<br><input id="c-resp" placeholder="Quem inspecionou" style="width:100%"></label>
     </div>
+    <p><label>Anexos gerais (fotos ou PDF)<br><input id="c-anexos" type="file" multiple accept="image/*,application/pdf"></label></p>
     <p class="msg">OK = conforme · NC = não conforme (gera OS automaticamente) · N/A = não se aplica</p>
     <table><tr><th>Item</th><th>Situação</th><th>Observação</th></tr>${linhas}</table>
     <p><button class="btn" onclick="salvarChecklist()">Salvar checklist</button></p>
   </div>
   <div class="card">
     <h3>Histórico</h3>
-    <table><tr><th>Data</th><th>Modelo</th><th>Local / cliente</th><th>Responsável</th><th>NC</th><th>OS geradas</th></tr>${hist}</table>
+    <table><tr><th>Data</th><th>Modelo</th><th>Local / cliente</th><th>Responsável</th><th>NC</th><th>OS geradas</th><th>Anexos</th></tr>${hist}</table>
   </div>`;
 }
 
@@ -229,14 +289,25 @@ async function salvarChecklist(){
   if (r1.error) return falha(r1.error);
 
   const ncs = respostas.filter(r => r.situacao === 'NC');
+  let osCriadas = [];
   if (ncs.length){
     const r2 = await sb.from('ordens_servico').insert(ncs.map(r => ({
       equipamento_id: ckDados.equipamento_id, checklist_id: ck.id, item: r.item,
       descricao: r.observacao || 'Não conformidade identificada no checklist',
       prioridade: 'Alta', responsavel: '', prazo: addDias(data, 3),
       status: 'Aberta', abertura: data
-    })));
+    }))).select();
     if (r2.error) return falha(r2.error);
+    osCriadas = r2.data;
+  }
+
+  await subirAnexos($('c-anexos').files, { checklist_id: ck.id });
+  let k = 0;
+  for (let i = 0; i < lista.length; i++){
+    const ehNC = respostas[i].situacao === 'NC';
+    const osNum = ehNC && osCriadas[k] ? osCriadas[k].numero : null;
+    if (ehNC) k++;
+    await subirAnexos($('af-' + i).files, { checklist_id: ck.id, item: lista[i].texto, os_numero: osNum });
   }
 
   alert(ncs.length ? `Checklist salvo. ${ncs.length} OS aberta(s) automaticamente.` : 'Checklist salvo. Nenhuma não conformidade.');
@@ -315,8 +386,9 @@ function htmlOS(){
       <td><input value="${esc(o.responsavel)}" placeholder="Atribuir" onchange="atualizarOS(${o.numero},'responsavel',this.value)"></td>
       <td><input type="date" value="${o.prazo || ''}" onchange="atualizarOS(${o.numero},'prazo',this.value)">${atrasada ? '<br><small class="erro">Em atraso</small>' : ''}</td>
       <td><select onchange="atualizarOS(${o.numero},'status',this.value)">${STATUS.map(s => `<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></td>
+      <td>${htmlLinksAnexos(anexos.filter(a => a.os_numero === o.numero))}<input type="file" multiple accept="image/*,application/pdf" onchange="anexarOS(${o.numero}, this)" style="font-size:12px;margin-top:4px"></td>
     </tr>`;
-  }).join('') || `<tr><td colspan="7">Nenhuma OS registrada.</td></tr>`;
+  }).join('') || `<tr><td colspan="8">Nenhuma OS registrada.</td></tr>`;
 
   return `
   <div class="card">
@@ -328,12 +400,13 @@ function htmlOS(){
       <label>Prioridade<br><select id="n-prior" style="width:100%">${PRIOR.map(p => `<option>${p}</option>`).join('')}</select></label>
       <label>Prazo<br><input id="n-prazo" type="date" value="${addDias(t, 3)}" style="width:100%"></label>
     </div>
-    <p><button class="btn" onclick="addOS()">Abrir OS</button></p>
+    <p><label>Anexos (fotos ou PDF)<br><input id="n-anexos" type="file" multiple accept="image/*,application/pdf"></label></p>
+  <p><button class="btn" onclick="addOS()">Abrir OS</button></p>
   </div>
   <div class="card">
     <h3>Ordens de serviço</h3>
     <table>
-      <tr><th>Nº</th><th>Equipamento / local</th><th>Item / descrição</th><th>Prioridade</th><th>Responsável</th><th>Prazo</th><th>Status</th></tr>
+      <tr><th>Nº</th><th>Equipamento / local</th><th>Item / descrição</th><th>Prioridade</th><th>Responsável</th><th>Prazo</th><th>Status</th><th>Anexos</th></tr>
       ${lista}
     </table>
     <p class="msg">Linhas em vermelho estão em atraso. Ao marcar "Concluída", a data de conclusão é registrada.</p>
@@ -351,13 +424,14 @@ async function atualizarOS(num, campo, valor){
 async function addOS(){
   const item = $('n-item').value.trim();
   if (!item){ alert('Informe o item / problema.'); return; }
-  const { error } = await sb.from('ordens_servico').insert({
+  const { data: nova, error } = await sb.from('ordens_servico').insert({
     equipamento_id: +$('n-eq').value, item,
     descricao: $('n-desc').value.trim() || item,
     prioridade: $('n-prior').value, responsavel: '',
     prazo: $('n-prazo').value, status: 'Aberta', abertura: hoje()
-  });
+  }).select().single();
   if (error) return falha(error);
+  await subirAnexos($('n-anexos').files, { os_numero: nova.numero });
   go('os');
 }
 
@@ -488,16 +562,16 @@ function exportarModelo(m){
     abaRes.push([x.nome, cs.length, ncs, ab, co]);
   });
 
-  const abaCk = [['Data', titulo, 'Local / área', 'Responsável', 'Item', 'Situação', 'Observação']];
+  const abaCk = [['Data', titulo, 'Local / área', 'Responsável', 'Item', 'Situação', 'Observação', 'Anexos']];
   cks.forEach(c => c.respostas.forEach(r =>
-    abaCk.push([fmt(c.data), nomeCad(c), c.local || '', c.responsavel, r.item, r.situacao, r.observacao || ''])
+    abaCk.push([fmt(c.data), nomeCad(c), c.local || '', c.responsavel, r.item, r.situacao, r.observacao || '', nomesAnexos(a => a.checklist_id === c.id && a.item === r.item)])
   ));
 
-  const abaOS = [['Nº OS', titulo, 'Item', 'Descrição', 'Prioridade', 'Responsável', 'Abertura', 'Prazo', 'Status', 'Conclusão']];
+  const abaOS = [['Nº OS', titulo, 'Item', 'Descrição', 'Prioridade', 'Responsável', 'Abertura', 'Prazo', 'Status', 'Conclusão', 'Anexos']];
   osM.forEach(o => {
     const c = checks.find(x => x.id === o.checklist_id);
     abaOS.push([o.numero, c ? nomeCad(c) : '', o.item, o.descricao, o.prioridade,
-      o.responsavel || '', fmt(o.abertura), fmt(o.prazo), o.status, fmt(o.conclusao)]);
+      o.responsavel || '', fmt(o.abertura), fmt(o.prazo), o.status, fmt(o.conclusao), nomesAnexos(a => a.os_numero === o.numero)]);
   });
 
   const wb = XLSX.utils.book_new();
