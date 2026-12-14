@@ -27,7 +27,7 @@
   .hidden{display:none!important}
   .cards .card{text-align:center}
   .num{font-size:28px;font-weight:bold}
-  #conteudo > p:first-child{margin:28px 0 20px;}
+  .logo{height:44px;background:#fff;padding:4px 8px;border-radius:6px}
 </style>
 </head>
 <body>
@@ -46,17 +46,17 @@
 <!-- SISTEMA -->
 <div id="app" class="hidden">
   <header>
-    <img src="AZ44-menor.png" alt="AZ44 Technology" style="height:44px;background:#fff;padding:4px 8px;border-radius:6px">
+    <img src="AZ44-menor.png" alt="AZ44 Technology" class="logo">
     <strong>Checklist e Ordens de Serviço</strong>
     <nav>
       <button data-t="checklist" onclick="go('checklist')">Checklist</button>
       <button data-t="os" onclick="go('os')">Ordens de Serviço</button>
       <button data-t="painel" onclick="go('painel')">Painel</button>
       <button data-t="itens" onclick="go('itens')">Itens do checklist</button>
-      <button data-t="cad" onclick="go('cad')">Equipamentos</button>
+      <button data-t="cad" onclick="go('cad')">Cadastros</button>
       <button class="btn-sec" onclick="sair()">Sair</button>
     </nav>
-    <img src="1583226126912.png" alt="VATIS" style="height:40px;background:#fff;padding:4px 8px;border-radius:6px">
+    <img src="1583226126912.png" alt="VATIS" class="logo">
   </header>
   <main id="conteudo"></main>
 </div>
@@ -69,17 +69,40 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const STATUS = ['Aberta','Em andamento','Concluída','Cancelada'];
 const PRIOR = ['Alta','Média','Baixa'];
+const MODELOS = { equipamentos: 'Equipamentos', armazens: 'Armazéns', nao_conformidades: 'Não conformidades' };
+const ROTULO = { equipamentos: 'Equipamento', armazens: 'Armazém', nao_conformidades: 'Cliente' };
+const CHAVE = { equipamentos: 'equipamento_id', armazens: 'armazem_id', nao_conformidades: 'cliente_id' };
 
-let equip = [], itens = [], checks = [], os = [], tab = 'checklist';
+let equip = [], armaz = [], clientes = [], itens = [], checks = [], os = [], tab = 'checklist';
+let modeloChk = 'equipamentos', modeloItens = 'equipamentos';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hoje = () => new Date().toLocaleDateString('sv-SE');
 const addDias = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('sv-SE'); };
 const fmt = d => d ? d.split('-').reverse().join('/') : '—';
-const eqNome = id => (equip.find(e => e.id == id) || {}).nome || '—';
-const optEquip = sel => equip.map(e => `<option value="${e.id}" ${e.id == sel ? 'selected' : ''}>${esc(e.nome)}</option>`).join('');
+const optSel = (lista, sel) => lista.map(x => `<option value="${x.id}" ${x.id == sel ? 'selected' : ''}>${esc(x.nome)}</option>`).join('');
+const itensDo = m => itens.filter(i => (i.modelo || 'equipamentos') === m);
+const optModelos = sel => Object.entries(MODELOS).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v}</option>`).join('');
+const cadastroDo = m => ({ equipamentos: equip, armazens: armaz, nao_conformidades: clientes }[m] || []);
+const aviso = txt => `<div class="card">${txt}</div>`;
 function falha(err){ alert('Erro: ' + err.message); }
+
+// Nome do cadastro vinculado ao checklist (equipamento, armazém ou cliente)
+function nomeCad(c){
+  const x = cadastroDo(c.modelo).find(y => y.id == c[CHAVE[c.modelo]]);
+  return x ? x.nome : '—';
+}
+function localCheck(c){
+  const n = nomeCad(c);
+  return c.modelo === 'armazens' && c.local ? n + ' · ' + c.local : n;
+}
+function localOS(o){
+  const c = checks.find(x => x.id === o.checklist_id);
+  if (c) return localCheck(c);
+  const e = equip.find(x => x.id == o.equipamento_id);
+  return e ? e.nome : '—';
+}
 
 // ===== LOGIN =====
 async function entrar(){
@@ -98,18 +121,22 @@ async function iniciar(){
 
 // ===== DADOS =====
 async function carregar(){
-  const [e, i, c, r, o] = await Promise.all([
+  const [e, a, cl, i, c, r, o] = await Promise.all([
     sb.from('equipamentos').select('*').order('id'),
+    sb.from('armazens').select('*').order('id'),
+    sb.from('clientes').select('*').order('id'),
     sb.from('itens_checklist').select('*').eq('ativo', true).order('ordem'),
     sb.from('checklists').select('*').order('id'),
     sb.from('checklist_respostas').select('*').order('id'),
     sb.from('ordens_servico').select('*').order('numero', { ascending: false })
   ]);
-  const erro = [e, i, c, r, o].find(x => x.error);
+  const erro = [e, a, cl, i, c, r, o].find(x => x.error);
   if (erro){ falha(erro.error); return; }
   equip = e.data;
+  armaz = a.data;
+  clientes = cl.data;
   itens = i.data;
-  checks = c.data.map(x => ({ ...x, respostas: r.data.filter(y => y.checklist_id === x.id) }));
+  checks = c.data.map(x => ({ ...x, modelo: x.modelo || 'equipamentos', respostas: r.data.filter(y => y.checklist_id === x.id) }));
   os = o.data;
 }
 
@@ -130,28 +157,39 @@ function render(){
 }
 
 // ===== CHECKLIST =====
-function htmlChecklist(){
-  if (!equip.length) return `<div class="card">Cadastre primeiro um equipamento na aba <b>Equipamentos</b>.</div>`;
-  if (!itens.length) return `<div class="card">Nenhum item cadastrado. Cadastre os itens na aba <b>Itens do checklist</b>.</div>`;
+function mudarModeloChk(v){ modeloChk = v; render(); }
 
-  const linhas = itens.map((it, i) => `
+function htmlChecklist(){
+  const cad = cadastroDo(modeloChk);
+  const lista = itensDo(modeloChk);
+
+  const campoPrincipal = cad.length
+    ? `<label>${ROTULO[modeloChk]}<br><select id="c-cad" style="width:100%">${optSel(cad)}</select></label>`
+    : `<label>${ROTULO[modeloChk]}<br><span class="msg">Nenhum cadastrado. Use a aba <b>Cadastros</b>.</span></label>`;
+  const campoLocal = modeloChk === 'armazens'
+    ? `<label>Local / área<br><input id="c-local" placeholder="Ex.: Corredor 3, Doca 2" style="width:100%"></label>`
+    : '';
+
+  const linhas = lista.map((it, i) => `
     <tr>
       <td>${esc(it.texto)}</td>
       <td>${['OK','NC','NA'].map(v => `<label style="margin-right:10px"><input type="radio" name="st-${i}" value="${v}" ${v==='OK'?'checked':''}> ${v==='NA'?'N/A':v}</label>`).join('')}</td>
       <td><input id="ob-${i}" style="width:100%;box-sizing:border-box" placeholder="Descreva a não conformidade"></td>
-    </tr>`).join('');
+    </tr>`).join('') || `<tr><td colspan="3">Nenhum item neste modelo. Cadastre na aba <b>Itens do checklist</b>.</td></tr>`;
 
   const hist = checks.slice().reverse().map(c => {
     const nc = c.respostas.filter(r => r.situacao === 'NC').length;
     const qtd = os.filter(o => o.checklist_id === c.id).length;
-    return `<tr><td>${fmt(c.data)}</td><td>${esc(eqNome(c.equipamento_id))}</td><td>${esc(c.responsavel)}</td><td>${nc}</td><td>${qtd}</td></tr>`;
-  }).join('') || `<tr><td colspan="5">Nenhum checklist registrado.</td></tr>`;
+    return `<tr><td>${fmt(c.data)}</td><td>${esc(MODELOS[c.modelo] || '—')}</td><td>${esc(localCheck(c))}</td><td>${esc(c.responsavel)}</td><td>${nc}</td><td>${qtd}</td></tr>`;
+  }).join('') || `<tr><td colspan="6">Nenhum checklist registrado.</td></tr>`;
 
   return `
   <div class="card">
     <h3>Novo checklist</h3>
     <div class="grid">
-      <label>Equipamento<br><select id="c-eq" style="width:100%">${optEquip()}</select></label>
+      <label>Modelo<br><select id="c-modelo" style="width:100%" onchange="mudarModeloChk(this.value)">${optModelos(modeloChk)}</select></label>
+      ${campoPrincipal}
+      ${campoLocal}
       <label>Data<br><input id="c-data" type="date" value="${hoje()}" style="width:100%"></label>
       <label>Responsável<br><input id="c-resp" placeholder="Quem inspecionou" style="width:100%"></label>
     </div>
@@ -161,22 +199,30 @@ function htmlChecklist(){
   </div>
   <div class="card">
     <h3>Histórico</h3>
-    <table><tr><th>Data</th><th>Equipamento</th><th>Responsável</th><th>NC</th><th>OS geradas</th></tr>${hist}</table>
+    <table><tr><th>Data</th><th>Modelo</th><th>Local / cliente</th><th>Responsável</th><th>NC</th><th>OS geradas</th></tr>${hist}</table>
   </div>`;
 }
 
 async function salvarChecklist(){
-  const eq = +$('c-eq').value, data = $('c-data').value, resp = $('c-resp').value.trim();
+  const val = $('c-cad') ? +$('c-cad').value : null;
+  const data = $('c-data').value, resp = $('c-resp').value.trim();
+  if (!val){ alert('Cadastre e selecione o campo principal antes de salvar.'); return; }
   if (!data || !resp){ alert('Informe data e responsável.'); return; }
 
-  const respostas = itens.map((it, i) => ({
+  const lista = itensDo(modeloChk);
+  if (!lista.length){ alert('Este modelo não tem itens cadastrados.'); return; }
+
+  const respostas = lista.map((it, i) => ({
     item: it.texto,
     situacao: document.querySelector(`input[name="st-${i}"]:checked`).value,
     observacao: $('ob-' + i).value.trim()
   }));
 
-  const { data: ck, error } = await sb.from('checklists')
-    .insert({ equipamento_id: eq, data, responsavel: resp }).select().single();
+  const ckDados = { modelo: modeloChk, data, responsavel: resp, equipamento_id: null, armazem_id: null, cliente_id: null, local: null };
+  ckDados[CHAVE[modeloChk]] = val;
+  if (modeloChk === 'armazens') ckDados.local = $('c-local').value.trim() || null;
+
+  const { data: ck, error } = await sb.from('checklists').insert(ckDados).select().single();
   if (error) return falha(error);
 
   const r1 = await sb.from('checklist_respostas').insert(respostas.map(r => ({ ...r, checklist_id: ck.id })));
@@ -185,7 +231,7 @@ async function salvarChecklist(){
   const ncs = respostas.filter(r => r.situacao === 'NC');
   if (ncs.length){
     const r2 = await sb.from('ordens_servico').insert(ncs.map(r => ({
-      equipamento_id: eq, checklist_id: ck.id, item: r.item,
+      equipamento_id: ckDados.equipamento_id, checklist_id: ck.id, item: r.item,
       descricao: r.observacao || 'Não conformidade identificada no checklist',
       prioridade: 'Alta', responsavel: '', prazo: addDias(data, 3),
       status: 'Aberta', abertura: data
@@ -198,8 +244,11 @@ async function salvarChecklist(){
 }
 
 // ===== ITENS DO CHECKLIST =====
+function mudarModeloItens(v){ modeloItens = v; render(); }
+
 function htmlItens(){
-  const linhas = itens.map(it => `
+  const lista = itensDo(modeloItens);
+  const linhas = lista.map(it => `
     <tr>
       <td><input type="number" id="io-${it.id}" value="${it.ordem}" style="width:70px"></td>
       <td><input id="it-${it.id}" value="${esc(it.texto)}" style="width:100%;box-sizing:border-box"></td>
@@ -207,16 +256,17 @@ function htmlItens(){
         <button class="btn" onclick="salvarItem(${it.id})">Salvar</button>
         <button class="btn btn-perigo" onclick="removerItem(${it.id})">Remover</button>
       </td>
-    </tr>`).join('') || `<tr><td colspan="3">Nenhum item cadastrado.</td></tr>`;
+    </tr>`).join('') || `<tr><td colspan="3">Nenhum item cadastrado neste modelo.</td></tr>`;
 
   return `
   <div class="card">
     <h3>Itens do checklist</h3>
-    <p class="msg">Alterações valem para os próximos checklists. Os checklists já salvos mantêm o texto original.</p>
+    <p><label>Modelo<br><select id="im-sel" style="width:100%" onchange="mudarModeloItens(this.value)">${optModelos(modeloItens)}</select></label></p>
+    <p class="msg">Alterações valem para os próximos checklists deste modelo. Os checklists já salvos mantêm o texto original.</p>
     <table><tr><th>Ordem</th><th>Item</th><th></th></tr>${linhas}</table>
   </div>
   <div class="card">
-    <h3>Novo item</h3>
+    <h3>Novo item em ${MODELOS[modeloItens]}</h3>
     <p>
       <input id="ni-texto" placeholder="Descrição do item" style="width:60%">
       <button class="btn" onclick="addItem()">Adicionar</button>
@@ -243,8 +293,9 @@ async function removerItem(id){
 async function addItem(){
   const texto = $('ni-texto').value.trim();
   if (!texto){ alert('Informe a descrição do item.'); return; }
-  const ordem = itens.length ? Math.max(...itens.map(i => i.ordem || 0)) + 1 : 1;
-  const { error } = await sb.from('itens_checklist').insert({ texto, ordem, ativo: true });
+  const lista = itensDo(modeloItens);
+  const ordem = lista.length ? Math.max(...lista.map(i => i.ordem || 0)) + 1 : 1;
+  const { error } = await sb.from('itens_checklist').insert({ texto, ordem, ativo: true, modelo: modeloItens });
   if (error) return falha(error);
   go('itens');
 }
@@ -257,7 +308,7 @@ function htmlOS(){
     const atrasada = aberta && o.prazo && o.prazo < t;
     return `<tr class="${atrasada ? 'atraso' : ''}">
       <td>#${o.numero}</td>
-      <td>${esc(eqNome(o.equipamento_id))}</td>
+      <td>${esc(localOS(o))}</td>
       <td><b>${esc(o.item)}</b><br><small>${esc(o.descricao)}</small><br>
           <small>Aberta em ${fmt(o.abertura)}${o.conclusao ? ' · concluída em ' + fmt(o.conclusao) : ''}</small></td>
       <td><select onchange="atualizarOS(${o.numero},'prioridade',this.value)">${PRIOR.map(p => `<option ${p===o.prioridade?'selected':''}>${p}</option>`).join('')}</select></td>
@@ -271,7 +322,7 @@ function htmlOS(){
   <div class="card">
     <h3>Nova OS manual</h3>
     <div class="grid">
-      <label>Equipamento<br><select id="n-eq" style="width:100%">${optEquip()}</select></label>
+      <label>Equipamento<br><select id="n-eq" style="width:100%">${optSel(equip)}</select></label>
       <label>Item / problema<br><input id="n-item" style="width:100%"></label>
       <label>Descrição<br><input id="n-desc" style="width:100%"></label>
       <label>Prioridade<br><select id="n-prior" style="width:100%">${PRIOR.map(p => `<option>${p}</option>`).join('')}</select></label>
@@ -282,7 +333,7 @@ function htmlOS(){
   <div class="card">
     <h3>Ordens de serviço</h3>
     <table>
-      <tr><th>Nº</th><th>Equipamento</th><th>Item / descrição</th><th>Prioridade</th><th>Responsável</th><th>Prazo</th><th>Status</th></tr>
+      <tr><th>Nº</th><th>Equipamento / local</th><th>Item / descrição</th><th>Prioridade</th><th>Responsável</th><th>Prazo</th><th>Status</th></tr>
       ${lista}
     </table>
     <p class="msg">Linhas em vermelho estão em atraso. Ao marcar "Concluída", a data de conclusão é registrada.</p>
@@ -321,6 +372,20 @@ function htmlPainel(){
     ['Checklists', checks.length], ['Não conformidades', nc],
     ['OS abertas', abertas.length], ['OS em atraso', atraso], ['OS concluídas', concl]
   ];
+
+  const relatorios = Object.keys(MODELOS).map(m => {
+    const cks = checks.filter(c => c.modelo === m);
+    const ids = cks.map(c => c.id);
+    const ncM = cks.reduce((a, c) => a + c.respostas.filter(r => r.situacao === 'NC').length, 0);
+    const abM = abertas.filter(o => ids.includes(o.checklist_id)).length;
+    return `
+    <div class="card" style="text-align:left">
+      <h3>${MODELOS[m]}</h3>
+      <p class="msg">Checklists: <b>${cks.length}</b> · NC: <b>${ncM}</b> · OS abertas: <b>${abM}</b></p>
+      <p><button class="btn" onclick="exportarModelo('${m}')">Exportar Excel</button></p>
+    </div>`;
+  }).join('');
+
   const linhas = equip.map(e => {
     const cs = checks.filter(c => c.equipamento_id == e.id);
     const ncs = cs.reduce((a, c) => a + c.respostas.filter(r => r.situacao === 'NC').length, 0);
@@ -329,20 +394,22 @@ function htmlPainel(){
   }).join('') || `<tr><td colspan="5">Nenhum equipamento cadastrado.</td></tr>`;
 
   return `
-  <p style="text-align:right"><button class="btn" onclick="exportarXLSX()">Exportar relatório (XLSX)</button></p>
   <div class="grid cards">
     ${cards.map(([l, v]) => `<div class="card"><div class="msg">${l}</div><div class="num">${v}</div></div>`).join('')}
   </div>
+  <h3 style="margin:8px 0 12px">Relatórios por checklist</h3>
+  <div class="grid">${relatorios}</div>
   <div class="card">
     <h3>Resumo por equipamento</h3>
     <table><tr><th>Equipamento</th><th>Setor</th><th>Checklists</th><th>Não conformidades</th><th>OS abertas</th></tr>${linhas}</table>
   </div>`;
 }
 
-// ===== EQUIPAMENTOS =====
+// ===== CADASTROS =====
 function htmlCad(){
-  const lista = equip.map(e => `<li>${esc(e.nome)} <small>· ${esc(e.setor)}</small></li>`).join('')
-    || '<li>Nenhum equipamento cadastrado.</li>';
+  const lEq = equip.map(e => `<li>${esc(e.nome)} <small>· ${esc(e.setor || '—')}</small></li>`).join('') || '<li>Nenhum equipamento cadastrado.</li>';
+  const lAr = armaz.map(a => `<li>${esc(a.nome)} <small>· ${esc(a.setor || '—')}</small></li>`).join('') || '<li>Nenhum armazém cadastrado.</li>';
+  const lCl = clientes.map(c => `<li>${esc(c.nome)} <small>· ${esc(c.contato || '—')}</small></li>`).join('') || '<li>Nenhum cliente cadastrado.</li>';
   return `
   <div class="card">
     <h3>Equipamentos</h3>
@@ -351,7 +418,25 @@ function htmlCad(){
       <input id="ce-setor" placeholder="Setor">
       <button class="btn" onclick="addEquip()">Adicionar</button>
     </p>
-    <ul>${lista}</ul>
+    <ul>${lEq}</ul>
+  </div>
+  <div class="card">
+    <h3>Armazéns</h3>
+    <p>
+      <input id="ca-nome" placeholder="Nome do armazém">
+      <input id="ca-setor" placeholder="Setor / área">
+      <button class="btn" onclick="addArmazem()">Adicionar</button>
+    </p>
+    <ul>${lAr}</ul>
+  </div>
+  <div class="card">
+    <h3>Clientes</h3>
+    <p>
+      <input id="cc-nome" placeholder="Nome do cliente">
+      <input id="cc-contato" placeholder="Contato (opcional)">
+      <button class="btn" onclick="addCliente()">Adicionar</button>
+    </p>
+    <ul>${lCl}</ul>
   </div>`;
 }
 
@@ -363,41 +448,63 @@ async function addEquip(){
   go('cad');
 }
 
-// ===== EXPORTAÇÃO XLSX =====
-function exportarXLSX(){
+async function addArmazem(){
+  const nome = $('ca-nome').value.trim();
+  if (!nome){ alert('Informe o nome do armazém.'); return; }
+  const { error } = await sb.from('armazens').insert({ nome, setor: $('ca-setor').value.trim() || null });
+  if (error) return falha(error);
+  go('cad');
+}
+
+async function addCliente(){
+  const nome = $('cc-nome').value.trim();
+  if (!nome){ alert('Informe o nome do cliente.'); return; }
+  const { error } = await sb.from('clientes').insert({ nome, contato: $('cc-contato').value.trim() || null });
+  if (error) return falha(error);
+  go('cad');
+}
+
+// ===== EXPORTAÇÃO XLSX POR MODELO =====
+function exportarModelo(m){
   if (typeof XLSX === 'undefined'){ alert('A biblioteca de exportação não carregou. Verifique a conexão com a internet.'); return; }
 
+  const titulo = ROTULO[m];
+  const cks = checks.filter(c => c.modelo === m);
+  const ids = cks.map(c => c.id);
+  const osM = os.filter(o => ids.includes(o.checklist_id));
   const planilha = (linhas, larguras) => {
     const ws = XLSX.utils.aoa_to_sheet(linhas);
     ws['!cols'] = larguras.map(w => ({ wch: w }));
     return ws;
   };
 
-  const abaCk = [['Data','Equipamento','Responsável','Item','Situação','Observação']];
-  checks.forEach(c => c.respostas.forEach(r =>
-    abaCk.push([fmt(c.data), eqNome(c.equipamento_id), c.responsavel, r.item, r.situacao, r.observacao || ''])
+  const abaRes = [[titulo, 'Checklists', 'Não conformidades', 'OS abertas', 'OS concluídas']];
+  cadastroDo(m).forEach(x => {
+    const cs = cks.filter(c => c[CHAVE[m]] == x.id);
+    const idsX = cs.map(c => c.id);
+    const ncs = cs.reduce((a, c) => a + c.respostas.filter(r => r.situacao === 'NC').length, 0);
+    const ab = osM.filter(o => idsX.includes(o.checklist_id) && (o.status === 'Aberta' || o.status === 'Em andamento')).length;
+    const co = osM.filter(o => idsX.includes(o.checklist_id) && o.status === 'Concluída').length;
+    abaRes.push([x.nome, cs.length, ncs, ab, co]);
+  });
+
+  const abaCk = [['Data', titulo, 'Local / área', 'Responsável', 'Item', 'Situação', 'Observação']];
+  cks.forEach(c => c.respostas.forEach(r =>
+    abaCk.push([fmt(c.data), nomeCad(c), c.local || '', c.responsavel, r.item, r.situacao, r.observacao || ''])
   ));
 
-  const abaOS = [['Nº OS','Equipamento','Item','Descrição','Prioridade','Responsável','Abertura','Prazo','Status','Conclusão']];
-  os.forEach(o => abaOS.push([
-    o.numero, eqNome(o.equipamento_id), o.item, o.descricao, o.prioridade,
-    o.responsavel || '', fmt(o.abertura), fmt(o.prazo), o.status, fmt(o.conclusao)
-  ]));
-
-  const abertas = os.filter(o => o.status === 'Aberta' || o.status === 'Em andamento');
-  const abaRes = [['Equipamento','Setor','Checklists','Não conformidades','OS abertas']];
-  equip.forEach(e => {
-    const cs = checks.filter(c => c.equipamento_id == e.id);
-    const ncs = cs.reduce((a, c) => a + c.respostas.filter(r => r.situacao === 'NC').length, 0);
-    const ab = abertas.filter(o => o.equipamento_id == e.id).length;
-    abaRes.push([e.nome, e.setor || '', cs.length, ncs, ab]);
+  const abaOS = [['Nº OS', titulo, 'Item', 'Descrição', 'Prioridade', 'Responsável', 'Abertura', 'Prazo', 'Status', 'Conclusão']];
+  osM.forEach(o => {
+    const c = checks.find(x => x.id === o.checklist_id);
+    abaOS.push([o.numero, c ? nomeCad(c) : '', o.item, o.descricao, o.prioridade,
+      o.responsavel || '', fmt(o.abertura), fmt(o.prazo), o.status, fmt(o.conclusao)]);
   });
 
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, planilha(abaRes, [30,20,12,18,14]), 'Resumo');
-  XLSX.utils.book_append_sheet(wb, planilha(abaCk, [12,30,22,40,12,40]), 'Checklists');
-  XLSX.utils.book_append_sheet(wb, planilha(abaOS, [10,30,36,50,12,20,12,12,16,12]), 'Ordens de Serviço');
-  XLSX.writeFile(wb, 'relatorio_checklist_os_' + hoje() + '.xlsx');
+  XLSX.utils.book_append_sheet(wb, planilha(abaRes, [30, 14, 18, 14, 14]), 'Resumo');
+  XLSX.utils.book_append_sheet(wb, planilha(abaCk, [12, 28, 22, 22, 40, 12, 40]), 'Checklists');
+  XLSX.utils.book_append_sheet(wb, planilha(abaOS, [10, 28, 36, 50, 12, 20, 12, 12, 16, 12]), 'Ordens de Serviço');
+  XLSX.writeFile(wb, 'relatorio_' + m + '_' + hoje() + '.xlsx');
 }
 
 // ===== INÍCIO =====
